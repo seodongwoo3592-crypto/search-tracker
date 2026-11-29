@@ -131,6 +131,8 @@ button.card:hover{border-color:color-mix(in srgb,var(--text) 22%,var(--line))}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
 .chip{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 12px 4px 10px;font-size:14px;font-weight:600}
 .chip.off{opacity:.4}
+.chip-tools{display:flex;gap:6px;margin:0 0 8px}
+.chip-tools .btn:disabled{opacity:.4;cursor:default}
 .chip.off .dot{background:transparent!important;border:2px solid var(--faint)}
 .chart-box{position:relative;height:360px}
 .chart-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:15px;text-align:center;padding:16px}
@@ -264,6 +266,7 @@ tr.live td:first-child{background:color-mix(in srgb,var(--accent-soft) 60%,var(-
   <section class="panel">
     <h2>추이</h2>
     <p id="chartSub" class="sub">끝난 기간만 보여 줘요.</p>
+    <div id="chipTools" class="chip-tools" hidden><button id="allOff" type="button" class="btn small">전체 끄기</button><button id="allOn" type="button" class="btn small">전체 켜기</button></div>
     <div id="chips" class="chips"></div>
     <div class="chart-box"><canvas id="chart" aria-label="브랜드별 검색 추이 그래프"></canvas><div id="chartEmpty" class="chart-empty" hidden></div></div>
   </section>
@@ -724,7 +727,21 @@ function renderChips(){
     var off = !!state.hidden[g.id];
     return '<button type="button" class="chip' + (off ? ' off' : '') + '" data-toggle="' + esc(g.id) + '" aria-pressed="' + (!off) + '"><i class="dot" style="background:' + colorOf(g.id) + '"></i>' + esc(g.name) + '</button>';
   }).join('');
+  var offN = gs.filter(function(g){ return state.hidden[g.id]; }).length;
+  $('chipTools').hidden = gs.length < 2;
+  $('allOff').disabled = offN === gs.length;
+  $('allOn').disabled = offN === 0;
 }
+function setAllBrands(hide){
+  viewGroups().forEach(function(g){ if (hide) state.hidden[g.id] = true; else delete state.hidden[g.id]; });
+  savePrefs(); renderCards(); renderChips();
+  if (chart){
+    chart.data.datasets.forEach(function(ds, i){ chart.setDatasetVisibility(i, !state.hidden[ds._id]); });
+    chart.update();
+  }
+}
+$('allOff').addEventListener('click', function(){ setAllBrands(true); });
+$('allOn').addEventListener('click', function(){ setAllBrands(false); });
 $('chips').addEventListener('click', function(e){ var c = e.target.closest('[data-toggle]'); if (c) toggleBrand(c.getAttribute('data-toggle')); });
 
 function renderChart(){
