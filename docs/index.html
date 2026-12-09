@@ -68,6 +68,9 @@ a{color:var(--accent)}
 .ctl{display:flex;align-items:center;gap:10px;min-width:0}
 .ctl-label{font-size:14px;color:var(--muted);white-space:nowrap}
 .seg{display:inline-flex;background:var(--soft);border-radius:12px;padding:3px;gap:2px;min-width:0}
+.custom-range{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.custom-range select,.custom-range input{font:inherit;font-size:14px;font-weight:600;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:6px 8px;min-height:34px}
+.custom-range .tilde{color:var(--muted)}
 .seg button{border:0;background:transparent;border-radius:9px;padding:6px 12px;font-size:15px;font-weight:600;color:var(--muted);white-space:nowrap;min-height:34px}
 .seg button[aria-pressed="true"]{background:var(--surface);color:var(--text);box-shadow:var(--shadow)}
 @media (prefers-color-scheme: dark){.seg button[aria-pressed="true"]{background:#2e333c}}
@@ -203,6 +206,8 @@ tr.live td:first-child{background:color-mix(in srgb,var(--accent-soft) 60%,var(-
   .controls .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 10px;padding-top:10px;padding-bottom:10px}
   .ctl{flex-direction:column;align-items:stretch;gap:4px}
   .ctl.range{grid-column:1 / -1;order:3}
+  .ctl.custom{grid-column:1 / -1;order:4}
+  .custom-range input{flex:1;min-width:0}
   .ctl-label{font-size:12px}
   .seg{display:flex;width:100%}
   .seg button{flex:1;padding:6px 4px;font-size:14px}
@@ -247,8 +252,10 @@ tr.live td:first-child{background:color-mix(in srgb,var(--accent-soft) 60%,var(-
       </div></div>
     <div class="ctl range"><span class="ctl-label" id="lblRange">기간</span>
       <div class="seg" role="group" aria-labelledby="lblRange" data-key="range">
-        <button type="button" data-v="1m">1개월</button><button type="button" data-v="3m">3개월</button><button type="button" data-v="6m">6개월</button><button type="button" data-v="1y">1년</button><button type="button" data-v="all">전체</button>
+        <button type="button" data-v="1m">1개월</button><button type="button" data-v="3m">3개월</button><button type="button" data-v="6m">6개월</button><button type="button" data-v="1y">1년</button><button type="button" data-v="all">전체</button><button type="button" data-v="custom">직접</button>
       </div></div>
+    <div class="ctl custom" id="customCtl" hidden><span class="ctl-label">직접 선택</span>
+      <div class="custom-range"><select id="cYear" aria-label="연도 선택"><option value="">연도</option></select><input type="date" id="cFrom" aria-label="시작일"><span class="tilde">~</span><input type="date" id="cTo" aria-label="종료일"></div></div>
     <div class="ctl metric"><span class="ctl-label" id="lblMetric">지표</span>
       <div class="seg" role="group" aria-labelledby="lblMetric" data-key="metric">
         <button type="button" data-v="count">검색 수</button><button type="button" data-v="index">트렌드 지수</button>
@@ -299,12 +306,12 @@ tr.live td:first-child{background:color-mix(in srgb,var(--accent-soft) 60%,var(-
 
 /* ---------- 기본값 ---------- */
 var PALETTE = ['#2a78d6','#eb6834','#1baf7a','#eda100','#e87ba4','#008300','#6250d6','#e34948'];
-var LS = { unit:'st_unit', range:'st_range', metric:'st_metric', hidden:'st_hidden', token:'st_token', repo:'st_repo', pending:'st_pending', order:'st_order', autorun:'st_autorun', fold:'st_cards_folded' };
+var LS = { unit:'st_unit', range:'st_range', metric:'st_metric', hidden:'st_hidden', token:'st_token', repo:'st_repo', pending:'st_pending', order:'st_order', autorun:'st_autorun', fold:'st_cards_folded', cfrom:'st_cfrom', cto:'st_cto' };
 var WORKFLOW = 'collect.yml';
 var POLL_MS = 15000;
 var MAX_KW = 20;
 
-var state = { unit:'week', range:'1y', metric:'count', hidden:{} };
+var state = { unit:'week', range:'1y', metric:'count', hidden:{}, cfrom:null, cto:null };
 var DATA = null;        // daily.json
 var LOAD_ERROR = null;
 var chart = null;
@@ -382,7 +389,7 @@ function tipLabel(k, unit){
 /* 그래프 가로축: 일·주는 09.21, 월은 09 (전체 기간이면 앞에 연도) */
 function shortLabel(k, unit){
   var d = toD(k), y = String(d.getUTCFullYear()).slice(2), m = p2(d.getUTCMonth()+1), dd = p2(d.getUTCDate());
-  var withYear = state.range === 'all';
+  var withYear = state.range === 'all' || (state.range === 'custom' && customSpan().from.slice(0,4) !== customSpan().to.slice(0,4));
   if (unit === 'month') return withYear ? y + '.' + m : m;
   return (withYear ? y + '.' : '') + m + '.' + dd;
 }
@@ -446,11 +453,11 @@ function rawAt(id, k){ if (!hasSeries(id)) return null; var a = aggregate(id, st
    기간 합계를 쓰므로 주·월 단위도 데이터랩의 주별·월별 값과 같은 방식이다. */
 var peakCache = {};
 function periodPeak(id){
-  var ck = id + '|' + state.unit + '|' + state.range;
+  var ck = id + '|' + state.unit + '|' + state.range + '|' + (state.range === 'custom' ? customSpan().from + customSpan().to : '');
   if (ck in peakCache) return peakCache[ck];
-  var cut = rangeCutoff(), mx = 0;
+  var mx = 0;
   aggregate(id, state.unit).keys.forEach(function(k){
-    if (!isDone(k, state.unit) || (cut && k < cut)) return;
+    if (!isDone(k, state.unit) || !inRange(k)) return;
     var v = aggregate(id, state.unit).map[k].index; if (v > mx) mx = v;
   });
   peakCache[ck] = mx;
@@ -462,8 +469,24 @@ function valueAt(id, k){
   var pk = periodPeak(id);
   return pk > 0 ? v / pk * 100 : 0;
 }
+/* 직접 선택한 기간: 데이터 범위 안으로 맞추고, 순서가 바뀌면 바로잡는다 */
+function customSpan(){
+  var lo = (DATA && DATA.range && DATA.range[0]) || '2016-01-01', hi = (DATA && DATA.range && DATA.range[1]) || iso(new Date());
+  var f = state.cfrom || (hi.slice(0,4) + '-01-01'), t = state.cto || hi;
+  if (f < lo) f = lo; if (f > hi) f = hi; if (t < lo) t = lo; if (t > hi) t = hi;
+  if (f > t){ var x = f; f = t; t = x; }
+  return { from:f, to:t };
+}
+function inRange(k){
+  if (state.range === 'custom'){ var s = customSpan(); return k >= periodKey(s.from, state.unit) && k <= periodKey(s.to, state.unit); }
+  var cut = rangeCutoff(); return !cut || k >= cut;
+}
+function rangeName(){
+  if (state.range === 'custom'){ var s = customSpan(); return dotDate(s.from) + '~' + dotDate(s.to); }
+  return ({'1m':'최근 1개월','3m':'최근 3개월','6m':'최근 6개월','1y':'최근 1년','all':'전체'})[state.range];
+}
 function rangeCutoff(){
-  if (state.range === 'all') return null;
+  if (state.range === 'all' || state.range === 'custom') return null;
   var months = state.range === '1m' ? 1 : state.range === '3m' ? 3 : state.range === '6m' ? 6 : 12;
   var d = toD(DATA.range[1]); d.setUTCMonth(d.getUTCMonth() - months); d.setUTCDate(d.getUTCDate()+1);
   return periodKey(iso(d), state.unit);
@@ -473,11 +496,13 @@ function rangeCutoff(){
 function loadPrefs(){
   var u = lsGet(LS.unit), r = lsGet(LS.range), m = lsGet(LS.metric), h = lsJSON(LS.hidden);
   if (['day','week','month'].indexOf(u) >= 0) state.unit = u;
-  if (['1m','3m','6m','1y','all'].indexOf(r) >= 0) state.range = r;
+  if (['1m','3m','6m','1y','all','custom'].indexOf(r) >= 0) state.range = r;
+  var cf = lsGet(LS.cfrom), ct = lsGet(LS.cto), okd = /^\d{4}-\d{2}-\d{2}$/;
+  if (cf && okd.test(cf)) state.cfrom = cf; if (ct && okd.test(ct)) state.cto = ct;
   if (['count','index'].indexOf(m) >= 0) state.metric = m;
   if (h && typeof h === 'object') state.hidden = h;
 }
-function savePrefs(){ lsSet(LS.unit,state.unit); lsSet(LS.range,state.range); lsSet(LS.metric,state.metric); lsSet(LS.hidden, JSON.stringify(state.hidden)); }
+function savePrefs(){ lsSet(LS.unit,state.unit); lsSet(LS.range,state.range); lsSet(LS.metric,state.metric); lsSet(LS.hidden, JSON.stringify(state.hidden)); lsSet(LS.cfrom, state.cfrom); lsSet(LS.cto, state.cto); }
 
 /* ---------- 컨트롤 ---------- */
 function syncControls(){
@@ -493,6 +518,38 @@ function syncControls(){
     });
   });
 }
+function syncCustom(){
+  var on = state.range === 'custom' && !LOAD_ERROR && DATA;
+  $('customCtl').hidden = !on;
+  if (!on) return;
+  var s = customSpan(), lo = DATA.range[0], hi = DATA.range[1];
+  var f = $('cFrom'), t = $('cTo'), y = $('cYear');
+  f.min = t.min = lo; f.max = t.max = hi; f.value = s.from; t.value = s.to;
+  var ys = [];
+  for (var yy = +hi.slice(0,4); yy >= +lo.slice(0,4); yy--) ys.push(yy);
+  var want = '<option value="">연도</option>' + ys.map(function(v){ return '<option value="' + v + '">' + v + '년</option>'; }).join('');
+  if (y.getAttribute('data-built') !== lo + hi){ y.innerHTML = want; y.setAttribute('data-built', lo + hi); }
+  var yr = s.from.slice(0,4);
+  var ys0 = yr + '-01-01' < lo ? lo : yr + '-01-01', ye0 = yr + '-12-31' > hi ? hi : yr + '-12-31';
+  var whole = s.from === ys0 && s.to === ye0;
+  y.value = whole ? yr : '';
+}
+$('cYear').addEventListener('change', function(){
+  var v = this.value; if (!v) return;
+  state.cfrom = v + '-01-01'; state.cto = v + '-12-31';
+  var s = customSpan(); state.cfrom = s.from; state.cto = s.to;
+  savePrefs(); renderAll();
+});
+/* 시작일을 끝일보다 뒤로 고르면 끝일을 같은 날로, 끝일을 시작일보다 앞으로 고르면 시작일을 같은 날로 맞춘다 */
+function onDateChange(which){
+  var f = $('cFrom').value, t = $('cTo').value; if (!f || !t) return;
+  if (f > t){ if (which === 'from') t = f; else f = t; }
+  state.cfrom = f; state.cto = t;
+  var s = customSpan(); state.cfrom = s.from; state.cto = s.to;
+  savePrefs(); renderAll();
+}
+$('cFrom').addEventListener('change', function(){ onDateChange('from'); });
+$('cTo').addEventListener('change', function(){ onDateChange('to'); });
 function effectiveMetric(){ if (!(DATA && DATA.has_absolute)) state.metric = 'index'; }
 
 document.querySelectorAll('.seg').forEach(function(seg){
@@ -546,7 +603,7 @@ function renderSummary(){
   if (state.metric === 'index'){
     txt.textContent = label + ' 기준 브랜드별 트렌드 지수예요.';
     note.hidden = false;
-    note.textContent = '데이터랩처럼 선택한 기간(' + ({'1m':'최근 1개월','3m':'최근 3개월','6m':'최근 6개월','1y':'최근 1년','all':'전체'})[state.range] + ') 안에서 브랜드마다 가장 많이 검색된 ' + ({day:'날',week:'주',month:'달'})[state.unit] + '을 100으로 둔 값이에요. 브랜드끼리 크기는 비교할 수 없으니, 크기 비교는 ‘검색 수’로 보세요.';
+    note.textContent = '데이터랩처럼 선택한 기간(' + rangeName() + ') 안에서 브랜드마다 가장 많이 검색된 ' + ({day:'날',week:'주',month:'달'})[state.unit] + '을 100으로 둔 값이에요. 브랜드끼리 크기는 비교할 수 없으니, 크기 비교는 ‘검색 수’로 보세요.';
     return;
   }
   var vals = gs.map(function(g){ return { g:g, v: valueAt(g.id, k) }; }).filter(function(x){ return x.v != null; });
@@ -749,9 +806,8 @@ function renderChart(){
   if (chart){ chart.destroy(); chart = null; }
   if (LOAD_ERROR){ empty.hidden = false; empty.textContent = '데이터를 불러오지 못했어요.'; return; }
   var gs = chartGroups();
-  var cut = rangeCutoff();
-  var keys = allPeriods(state.unit).filter(function(k){ return isDone(k, state.unit) && (!cut || k >= cut); });
-  $('chartSub').textContent = (state.metric === 'index' ? '트렌드 지수(선택한 기간의 브랜드별 최고치=100, 데이터랩과 같은 방식)' : '추정 검색 수') + ' · ' + unitName(state.unit) + ' 단위 · 끝난 기간만 보여 줘요.';
+  var keys = allPeriods(state.unit).filter(function(k){ return isDone(k, state.unit) && inRange(k); });
+  $('chartSub').textContent = (state.metric === 'index' ? '트렌드 지수(선택한 기간의 브랜드별 최고치=100, 데이터랩과 같은 방식)' : '추정 검색 수') + ' · ' + unitName(state.unit) + ' 단위' + (state.range === 'custom' ? ' · ' + rangeName() : '') + ' · 끝난 기간만 보여 줘요.';
   if (!gs.length || !keys.length){ empty.hidden = false; empty.textContent = '아직 그릴 데이터가 없어요.'; return; }
   if (typeof window.Chart !== 'function'){ empty.hidden = false; empty.textContent = '그래프 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.'; return; }
   empty.hidden = true;
@@ -837,7 +893,7 @@ function renderError(){
 function renderAll(){
   try {
     effectiveMetric();
-    syncControls(); renderAppbar(); renderError(); renderSummary(); renderCards(); renderChips(); renderChart(); renderTable();
+    syncControls(); syncCustom(); renderAppbar(); renderError(); renderSummary(); renderCards(); renderChips(); renderChart(); renderTable();
   } catch(e){
     LOAD_ERROR = '화면을 그리는 중 문제가 생겼어요: ' + (e && e.message ? e.message : e);
     if (chart){ try { chart.destroy(); } catch(_){} chart = null; }
