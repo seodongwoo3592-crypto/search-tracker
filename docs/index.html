@@ -389,7 +389,7 @@ function tipLabel(k, unit){
 /* 그래프 가로축: 일·주는 09.21, 월은 09 (전체 기간이면 앞에 연도) */
 function shortLabel(k, unit){
   var d = toD(k), y = String(d.getUTCFullYear()).slice(2), m = p2(d.getUTCMonth()+1), dd = p2(d.getUTCDate());
-  var withYear = state.range === 'all' || (state.range === 'custom' && customSpan().from.slice(0,4) !== customSpan().to.slice(0,4));
+  var withYear = state.range === 'all' || (state.range === 'custom' && periodKey(customSpan().from, state.unit).slice(0,4) !== customSpan().to.slice(0,4));
   if (unit === 'month') return withYear ? y + '.' + m : m;
   return (withYear ? y + '.' : '') + m + '.' + dd;
 }
